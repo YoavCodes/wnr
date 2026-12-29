@@ -426,6 +426,8 @@ function selectionSoluion(obj, parent, inner) {
         relaunch = (typeof (obj.relaunch) == "undefined") ? false : obj.relaunch,
         after = (typeof (obj.after) === "undefined") ? (function () {
         }) : obj.after;
+    // These Electron OS controls are unavailable on the WebView target.
+    if (process.versions.electrobun && (id === "autostart" || id === "dock-hide")) return;
     if (process.platform !== "darwin" && id === "dock-hide") return;//for Win and Linux, don't show this section
     if (process.platform === "darwin" && id === "force-screen-lock-mode") return;//for macOS, don't show this section
     parent.append(`
@@ -1680,7 +1682,7 @@ function settingsImport(token, mode) {
             formerData = store.store;
             store.clear();
             store.set(decryptedData);
-            if (process.platform !== "linux")
+            if (!process.versions.electrobun && process.platform !== "linux")
                 autostartAfter(store.has("autostart") ? store.get("autostart") : false);
             setTimeout(() => ipc.send("relaunch-dialog"), 1500);
         }

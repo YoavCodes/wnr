@@ -1,0 +1,12 @@
+{
+  "name": "wnr-electrobun",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stage": "electrobun prepare && bun stage.ts",
+    "dev": "bun run stage && electrobun dev",
+    "pack": "bun run stage && electrobun build --env=stable",
+    "test": "bun test tests"
+  },
+  "dependencies": { "electrobun": "2.0.8" }
+}

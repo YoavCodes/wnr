@@ -1,0 +1,6 @@
+.hutch/
+.cottontail-tmp/
+desktop-build/
+artifacts/
+node_modules/
+out/

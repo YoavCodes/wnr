@@ -1,0 +1,5 @@
+/* The WebView uses the original wnr layout and control regions. */
+html, body { --electrobun-app-region: drag; }
+a, button, textarea, input, select, [contenteditable], [role=button] {
+  --electrobun-app-region: no-drag;
+}

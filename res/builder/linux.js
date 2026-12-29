@@ -18,6 +18,7 @@ const config = {
         "icon": "res/icons/wnrIcon.png",
         "files": [
             "**/*",
+            "!desktop/**/*",
             //! to exclude
             "!res/icons/*Mac*",
             "!res/icons/*Win*",

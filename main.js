@@ -1,22 +1,15 @@
+// The two desktop targets supply their own windows, storage, and OS services.
+// Timer policy, statistics, sync, dialogs and shortcuts stay in one place.
+module.exports = function register(runtime) {
 const {
-    app, BrowserWindow, ipcMain, Tray, Menu,
-    globalShortcut, dialog, shell, powerSaveBlocker,
-    powerMonitor, nativeTheme, screen, TouchBar, Notification, nativeImage, session
-}
-    = require('electron');
-const Store = require('electron-store');
+    app, BrowserWindow, ipcMain, Tray, Menu, globalShortcut, shell, powerSaveBlocker,
+    powerMonitor, nativeTheme, screen, TouchBar, Notification, nativeImage,
+    Store, notifier, keytar, i18n, resourceRoot, enableRemote
+} = runtime;
 const fs = require("fs");
 const path = require("path");
-let i18n = require("i18n");
-let cmdOrCtrl = require('cmd-or-ctrl');
-const { TouchBarLabel, TouchBarButton, TouchBarSpacer } = TouchBar;
-const notifier = require('node-notifier')
-let keytar = null;
-try {
-    keytar = require('keytar');
-} catch (error) {
-    keytar = null;
-}
+const cmdOrCtrl = require("cmd-or-ctrl");
+const { TouchBarLabel, TouchBarButton, TouchBarSpacer } = TouchBar || {};
 // window backgrounds match the --canvas token in style.css, so nothing flashes on load
 const CANVAS_LIGHT = "#fefefe", CANVAS_DARK = "#191919";
 const { createWebDavSyncService } = require('./webdav-sync');
@@ -61,13 +54,6 @@ let months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oc
 let languageCodeList = LANGUAGE_CODES, i//locale code
 let ratioList = [0.75, 0.9, 1, 1.1, 1.25], ratio = 1;//zoom ratio
 let notificationNamesList = ['work-time-end', 'work-time-end-msg', 'rest-time-end', 'rest-time-end-msg', 'all-task-end', 'all-task-end-msg'];
-
-app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')//to play sounds
-
-process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';//prevent seeing this meaningless alert
-
-//use native notification, declare package.json/build/appId beforehand
-app.on('ready', () => app.setAppUserModelId('com.scrisstudio.wnr'));
 
 // The stored language is always one wnr ships, so the Languages selector can show it. A first run
 // (or the old 'zh' value) takes it from the system; an unsupported code falls back to English.
@@ -152,7 +138,7 @@ function createWindow(loadMainPage = true) {
     //triggers for macos lock
     win.on('close', (event) => {
         if (hasGotSingleInstanceLock)
-            if (((store.get("islocked") || (fullScreenProtection && isTimerWin)) && (process.env.NODE_ENV !== "development"))) {
+            if (((store.get("islocked") || (fullScreenProtection && isTimerWin)) && (runtime.mode !== "development"))) {
                 event.preventDefault();
                 if (win != null)
                     notificationSolution("wnr", i18n.__('prevent-stop'), "non-important");
@@ -180,7 +166,7 @@ function createWindow(loadMainPage = true) {
 
     //prevent app-killers for lock mode / focus mode
     win.webContents.on('render-process-gone', () => {
-        if (store.get('islocked') || (fullScreenProtection && isTimerWin && (process.env.NODE_ENV !== "development") && (!isLoose))) relaunchSolution();
+        if (store.get('islocked') || (fullScreenProtection && isTimerWin && (runtime.mode !== "development") && (!isLoose))) relaunchSolution();
     });
 
     screen.on('display-added', (event, newDisplay) => {
@@ -289,7 +275,7 @@ function addScreenSolution(windowNumber, display) {
 
     newWindows[windowNumber].loadFile('placeholder.html');
 
-    if (process.env.NODE_ENV !== "development") newWindows[windowNumber].setFocusable(false);
+    if (runtime.mode !== "development") newWindows[windowNumber].setFocusable(false);
     newWindows[windowNumber].setFullScreen(true);
     newWindows[windowNumber].moveTop();
     newWindows[windowNumber].setAlwaysOnTop(true, "screen-saver");
@@ -373,6 +359,7 @@ function multiScreenSolution(mode) {
 
 
 function touchBarSolution(mode) {
+    if (!TouchBar) return;
     if (app.isReady()) {
         if (process.platform === "darwin") {
             try {
@@ -447,33 +434,8 @@ app.on('will-quit', () => {
     }
 })
 
-//when created the app, triggers
-// Every window shows local pages with Node integration, so none of them may be navigated or
-// opened to anything else; web and mail links go to the system instead.
-const APP_FILE_URL = require('url').pathToFileURL(__dirname).href;
-function openOutside(url) {
-    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
-}
-app.on('web-contents-created', (event, contents) => {
-    contents.on('will-navigate', (navigation, url) => {
-        if (url.startsWith(APP_FILE_URL + '/')) return;
-        navigation.preventDefault();
-        openOutside(url);
-    });
-    contents.setWindowOpenHandler(({ url }) => {
-        openOutside(url);
-        return { action: 'deny' };
-    });
-});
-// the pages need no web permissions beyond writing the backup tokens to the clipboard
-const ALLOWED_PERMISSIONS = ['clipboard-sanitized-write'];
-
 //some apis can be only used inside ready
 app.on('ready', async () => {
-    require('@electron/remote/main').initialize();
-    session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(ALLOWED_PERMISSIONS.includes(permission)));
-    session.defaultSession.setPermissionCheckHandler((contents, permission) => ALLOWED_PERMISSIONS.includes(permission));
-
     hasGotSingleInstanceLock = app.requestSingleInstanceLock();
     if (!hasGotSingleInstanceLock) {
         console.log('Didn\'t get the lock, quitting');
@@ -491,11 +453,11 @@ app.on('ready', async () => {
     pendingQuickStart = quickStartModeFromArgv(process.argv);
 
     createWindow(false);
-    win.loadFile('placeholder.html');
+    if (!runtime.deferInitialPage) win.loadFile('placeholder.html');
     completeStartupSyncPhase();
-    require("@electron/remote/main").enable(win.webContents);
+    enableRemote?.(win.webContents);
 
-    if (process.env.NODE_ENV === "portable") {
+    if (runtime.mode === "portable") {
         store = new Store({ cwd: app.getPath('exe').replace("wnr.exe", ""), name: 'wnr-config' });//accept portable
         statistics = new Store({ cwd: app.getPath('exe').replace("wnr.exe", ""), name: 'wnr-statistics' });
         recapStore = new Store({ cwd: app.getPath('exe').replace("wnr.exe", ""), name: 'wnr-recap' });
@@ -538,14 +500,9 @@ app.on('ready', async () => {
     theThemeHasChanged();
     nativeTheme.on('updated', theThemeHasChanged);
 
-    if (process.env.NODE_ENV === "development") {
-        const debug = require('electron-debug');
-        debug({ showDevTools: false });
-    }
-
     i18n.configure({
         locales: languageCodeList,
-        directory: __dirname + '/locales',
+        directory: resourceRoot + '/locales',
         register: global,
         missingKeyFn(locale, value) {
             console.warn(`missing translation of "${ value }" in [${ locale }]!`)
@@ -705,16 +662,16 @@ app.on('ready', async () => {
         }
     }
 
-    if (process.platform === "darwin" && process.env.NODE_ENV !== "development") {
+    if (process.platform === "darwin" && runtime.mode !== "development") {
         if (!app.isInApplicationsFolder()) {
             notificationSolution(i18n.__('wrong-folder-notification-title'), i18n.__('wrong-folder-notification-content'), "normal");
         }
     }
 
     if (hasGotSingleInstanceLock) {
-        if (process.platform === "win32") tray = new Tray(path.join(__dirname, '\\res\\icons\\iconWin.ico'));
-        else if (process.platform === "darwin") tray = new Tray(path.join(__dirname, '/res/icons/trayIconMacTemplate.png'));
-        else if (process.platform === "linux") tray = new Tray(path.join(__dirname, '/res/icons/wnrIcon.png'));
+        if (process.platform === "win32") tray = new Tray(path.join(resourceRoot, '\\res\\icons\\iconWin.ico'));
+        else if (process.platform === "darwin") tray = new Tray(path.join(resourceRoot, '/res/icons/trayIconMacTemplate.png'));
+        else if (process.platform === "linux") tray = new Tray(path.join(resourceRoot, '/res/icons/wnrIcon.png'));
         try {
             tray.setToolTip('wnr');
         } catch (e) {
@@ -847,7 +804,7 @@ app.on('ready', async () => {
         },
         skipTaskbar: true
     });
-    require("@electron/remote/main").enable(customDialogWin.webContents);
+    enableRemote?.(customDialogWin.webContents);
     customDialogWin.loadFile("custom-dialog.html");
     customDialogWin.on('closed', () => {
         customDialogWin = null;
@@ -1055,7 +1012,7 @@ ipcMain.on("emergency-exit-focus", (event, wantsFocus) => {
     if (wantsFocus) {
         win.setFocusable(true);
         win.focus();
-    } else if (isFullscreenMode && !isLoose && process.env.NODE_ENV !== "development") {
+    } else if (isFullscreenMode && !isLoose && runtime.mode !== "development") {
         win.setFocusable(false);
     }
 })
@@ -1254,14 +1211,14 @@ function scriptNotification(title, body) {
 function notificationSolution(title, body, func) {
     if (isNativeNotificationRefused) {
         scriptNotification(title, body);
-    } else if (process.env.NODE_ENV === "portable" || !Notification.isSupported()) {
+    } else if (runtime.mode === "portable" || !Notification.isSupported()) {
         notifier.notify({
                 sound: true,
                 timeout: 5,
                 title: title,
                 message: body,
                 silent: false,
-                icon: path.join(__dirname, app.isPackaged ? (process.platform === "darwin" ? '../app.asar.unpacked/res/icons/iconMac.png' : '../app.asar.unpacked/res/icons/wnrIcon.png') : "/res/icons/wnrIcon.png")
+                icon: path.join(resourceRoot, app.isPackaged ? (process.platform === "darwin" ? '../app.asar.unpacked/res/icons/iconMac.png' : '../app.asar.unpacked/res/icons/wnrIcon.png') : "/res/icons/wnrIcon.png")
             },
             function () {
                 if (func === "hide-or-show" && win != null) win.show();
@@ -1296,13 +1253,13 @@ function traySolution(isFullScreen) {
     if (app.isReady()) {
         if (tray != null) {
             if (!isTimerWin) {
-                if (process.platform === "win32") tray.setImage(path.join(__dirname, '\\res\\icons\\iconWin.ico'));
+                if (process.platform === "win32") tray.setImage(path.join(resourceRoot, '\\res\\icons\\iconWin.ico'));
                 else if (tray != null) tray.setTitle("");
             }
         }
         if (!isFullScreen) {
             if ((!store.get("islocked")) && win != null) win.closable = true;
-            if (process.platform === "win32" && win != null) win.setSkipTaskbar(false);
+            if (process.platform === "win32" && win != null) win.setSkipTaskbar?.(false);
             contextMenu = Menu.buildFromTemplate([{
                 label: 'wnr' + i18n.__('v') + require("./package.json").version,
                 click: function () {
@@ -1440,7 +1397,7 @@ function traySolution(isFullScreen) {
             }
         } else {
             if (win != null && (!isLoose)) win.closable = false;
-            if (process.platform === "win32" && win != null && (!isLoose)) win.setSkipTaskbar(true);
+            if (process.platform === "win32" && win != null && (!isLoose)) win.setSkipTaskbar?.(true);
             contextMenu = Menu.buildFromTemplate([{
                 label: 'wnr' + i18n.__('v') + require("./package.json").version
             }, {
@@ -1628,7 +1585,7 @@ function macOSFullscreenSolution(isFullScreen) {
 }
 
 function forceScreenLockSolution() {
-    if (isLoose || !fullScreenProtection || !isForceScreenLock || store.get("should-stop-locked") !== true) {
+    if (runtime.disableSystemActions || isLoose || !fullScreenProtection || !isForceScreenLock || store.get("should-stop-locked") !== true) {
         return false;
     }
     try {
@@ -1928,7 +1885,7 @@ function focusSolution() {
     win.flashFrame(true);
     if (!isLoose) win.setAlwaysOnTop(true, "screen-saver");
     win.moveTop();
-    if (dockHide) app.dock.show();//prevent kiosk error, show in dock
+    if (dockHide) app.dock.show?.();//prevent kiosk error, show in dock
     if (!isLoose) multiScreenSolution("on");
     // Enable multi-monitor support for loose mode if setting is enabled
     if (isLoose && isMultiMonitorLoose) multiScreenSolution("on");
@@ -1936,7 +1893,7 @@ function focusSolution() {
     macOSFullscreenSolution(true);
     traySolution(true);
     isFullscreenMode = true;
-    if ((process.env.NODE_ENV !== "development") && (!isLoose)) win.setFocusable(false);
+    if ((runtime.mode !== "development") && (!isLoose)) win.setFocusable(false);
     if (sleepBlockerId) {
         if (!powerSaveBlocker.isStarted(sleepBlockerId)) {
             sleepBlockerId = powerSaveBlocker.start('prevent-display-sleep');
@@ -1989,7 +1946,7 @@ function noCheckTimeSolution(mode) {
             if ((mode === "work" && store.get("when-work-time-end") === 2) || (mode === "rest" && store.get("when-rest-time-end") === 2)) {
             } else if (!hasFloating) win.moveTop();
         }
-        if (dockHide) app.dock.hide();
+        if (dockHide) app.dock.hide?.();
     }
     //win.maximizable = false;
 }
@@ -2123,7 +2080,7 @@ ipcMain.on('warning-giver-all-task-end', function () {
         win.setProgressBar(-1);
         if (restTimeFocused === true) {
             multiScreenSolution("off");
-            if (dockHide) app.dock.hide();
+            if (dockHide) app.dock.hide?.();
             setFullScreenMode(false);
             macOSFullscreenSolution(false);
             traySolution(false);
@@ -2229,7 +2186,7 @@ ipcMain.on('delete-all-data', function () {
 })
 
 function windowCloseChk() {
-    if ((process.env.NODE_ENV !== "development") && win != null) {
+    if ((runtime.mode !== "development") && win != null) {
         win.show();
         customDialog("select_on", "wnr", i18n.__('window-close-dialog-box-title'),
             "window-close");
@@ -2335,13 +2292,14 @@ function about() {
                     spellcheck: false
                 },
             });
-            require("@electron/remote/main").enable(aboutWin.webContents);
+            enableRemote?.(aboutWin.webContents);
             aboutWin.loadFile("about.html");
             win.setAlwaysOnTop(true, "floating");
             aboutWin.setAlwaysOnTop(true, "floating");
             aboutWin.focus();
             aboutWin.once('ready-to-show', () => {
                 aboutWin.show();
+                if (!TouchBar) return;
                 try {
                     let aboutWinTouchBar = new TouchBar({
                         items: [
@@ -2388,7 +2346,7 @@ function settings(mode) {
                 },
                 titleBarStyle: "hidden"
             });
-            require("@electron/remote/main").enable(settingsWin.webContents);
+            enableRemote?.(settingsWin.webContents);
             if (mode === 'locker') store.set("settings-goto", "locker");
             else if (mode === 'predefined-tasks') store.set("settings-goto", "predefined-tasks");
             else store.set("settings-goto", "normal");
@@ -2398,6 +2356,7 @@ function settings(mode) {
             settingsWin.focus();
             settingsWin.once('ready-to-show', () => {
                 settingsWin.show();
+                if (!TouchBar) return;
                 try {
                     let settingsWinTouchBar = new TouchBar({
                         items: [
@@ -2457,13 +2416,14 @@ function tourguide() {
                     spellcheck: false
                 },
             });
-            require("@electron/remote/main").enable(tourWin.webContents);
+            enableRemote?.(tourWin.webContents);
             tourWin.loadFile("tourguide.html");
             win.setAlwaysOnTop(true, "floating");
             tourWin.setAlwaysOnTop(true, "floating");
             tourWin.focus();
             tourWin.once('ready-to-show', () => {
                 tourWin.show();
+                if (!TouchBar) return;
                 let tourWinTouchBar = new TouchBar({
                     items: [
                         new TouchBarLabel({ label: i18n.__('welcome-part-1') })
@@ -2517,7 +2477,7 @@ function quickStart(mode) {
 }
 
 function setQuickStartTasks() {
-    if (process.platform !== 'win32') return;
+    if (process.platform !== 'win32' || !app.setUserTasks) return;
     // in development the executable is electron.exe and needs the app path first
     const prefix = app.isPackaged ? '' : '"' + app.getAppPath() + '" ';
     app.setUserTasks([{
@@ -2539,12 +2499,12 @@ function setQuickStartTasks() {
 
 // Windows taskbar thumbnail buttons while a timer runs
 function setTimerThumbarButtons(isTiming) {
-    if (process.platform !== 'win32' || win == null || win.isDestroyed()) return;
+    if (process.platform !== 'win32' || win == null || win.isDestroyed() || !win.setThumbarButtons) return;
     if (!isTiming) {
         win.setThumbarButtons([]);
         return;
     }
-    const icon = name => nativeImage.createFromPath(path.join(__dirname, 'res/icons/thumbar-' + name + '.png'));
+    const icon = name => nativeImage.createFromPath(path.join(resourceRoot, 'res/icons/thumbar-' + name + '.png'));
     win.setThumbarButtons([{
         tooltip: i18n.__('start-or-stop'),
         icon: icon('play-pause'),
@@ -2646,11 +2606,11 @@ ipcMain.on("relaunch-dialog", function (event, message) {
     let currentLang = store.get("i18n");
     let messageText = i18n.__("relaunch-tip");
     
-    if (previousLang && previousLang !== currentLang) {
+    if (languageCodeList.includes(previousLang) && languageCodeList.includes(currentLang) && previousLang !== currentLang) {
         try {
             const fs = require('fs');
-            let previousLangFile = path.join(__dirname, 'locales', previousLang + '.json');
-            let currentLangFile = path.join(__dirname, 'locales', currentLang + '.json');
+            let previousLangFile = path.join(resourceRoot, 'locales', previousLang + '.json');
+            let currentLangFile = path.join(resourceRoot, 'locales', currentLang + '.json');
             
             if (fs.existsSync(previousLangFile) && fs.existsSync(currentLangFile)) {
                 let previousLangData = JSON.parse(fs.readFileSync(previousLangFile, 'utf8'));
@@ -2884,10 +2844,10 @@ ipcMain.on('tray-image-change', function (event, message) {
 
     if (tray != null) {
         if (message === "stop") {
-            if (process.platform === "win32") tray.setImage(path.join(__dirname, '\\res\\icons\\wnrIconStopped.png'));
+            if (process.platform === "win32") tray.setImage(path.join(resourceRoot, '\\res\\icons\\wnrIconStopped.png'));
             if (tray != null) tray.setTitle(" " + i18n.__('stopped'));
         } else {
-            if (process.platform === "win32") tray.setImage(path.join(__dirname, '\\res\\icons\\iconWin.ico'));
+            if (process.platform === "win32") tray.setImage(path.join(resourceRoot, '\\res\\icons\\iconWin.ico'));
             if (!isPositiveTiming)
                 if (tray != null) tray.setTitle((trayH ? (trayH + ' ' + i18n.__('h')) : "") + trayMin + ' ' + i18n.__('min') + '| ' + timeLeftTip + " " + Math.floor(100 - progress * 100) + "% | " + i18n.__('today-total') + (estimCurrent + todaySum) + ' ' + i18n.__('min'));
             else {
@@ -2914,7 +2874,7 @@ ipcMain.on("progress-bar-set", function (event, message) {
 
 
         if (process.platform === "win32") {
-            win.setOverlayIcon(nativeImage.createFromPath(path.join(__dirname, '\\res\\icons\\overlay\\'
+            win.setOverlayIcon?.(nativeImage.createFromPath(path.join(resourceRoot, '\\res\\icons\\overlay\\'
                 + (message.remain <= 60 ? message.remain : 61) + '.png')), progress.toString());
             if (message.positive)
                 win.setTitle("wnr | " + i18n.__('min-already') + " " + message.remain + " " + i18n.__('min') + " | " + i18n.__('today-total') + getStyledTimeForTray(estimCurrent + todaySum));
@@ -2978,14 +2938,14 @@ ipcMain.on("timer-win", function (event, message) {
             win.setProgressBar(-1);
         }
         if (process.platform === "win32" && win != null) {
-            win.setOverlayIcon(null, "");
+            win.setOverlayIcon?.(null, "");
             win.setTitle("wnr");
         }
         if (externalTitleWin != null) externalTitleWin.close();
 
         statisticsWriter();
 
-        if (dockHide) app.dock.hide();
+        if (dockHide) app.dock.hide?.();
         if (resetAlarm)
             clearTimeout(resetAlarm);
         alarmSet();
@@ -3078,3 +3038,4 @@ ipcMain.on("theme-color-changed", function () {
     if (floatingWin != null) floatingWin.webContents.send('theme-color-changed');
     if (externalTitleWin != null) externalTitleWin.webContents.send('theme-color-changed');
 })
+}

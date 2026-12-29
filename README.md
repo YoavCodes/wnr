@@ -33,6 +33,8 @@ I appreciate it if you can help contribute.
 
 ## How to Build
 
+The default target uses Electron. See [the Electrobun build guide](desktop/README.md) for the optional Bun and system WebView target and its platform limitations.
+
 ```shell
 yarn # install deps
 

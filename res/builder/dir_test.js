@@ -18,6 +18,7 @@ const config = {
         ],
         "files": [
             "**/**",
+            "!desktop/**/*",
             //! to exclude
             "!res/icons/**Mac**",
             "!res/icons/**.psd",
@@ -36,6 +37,7 @@ const config = {
         "darkModeSupport": true,
         "files": [
             "**/*",
+            "!desktop/**/*",
             //! to exclude
             "!res/icons/*Win*",
             "!res/icons/*.psd",

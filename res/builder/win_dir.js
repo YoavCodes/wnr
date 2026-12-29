@@ -21,6 +21,7 @@ const config = {
         "icon": "res/icons/iconWin.ico",
         "files": [
             "**/*",
+            "!desktop/**/*",
             //! to exclude
             "!res/icons/*Mac*",
             "!res/icons/*.psd",

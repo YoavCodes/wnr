@@ -21,6 +21,7 @@ const config = {
         "darkModeSupport": true,
         "files": [
             "**/*",
+            "!desktop/**/*",
             //! to exclude
             "!res/icons/*Win*",
             "!res/icons/*.psd",
