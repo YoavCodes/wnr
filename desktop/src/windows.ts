@@ -38,6 +38,7 @@ export function createWindows(
     private ready = false;
     private destroyed = false;
     private focusable = true;
+    private waitingForTour = false;
     private minWidth = 1;
     private minHeight = 1;
     private color?: string;
@@ -157,6 +158,9 @@ export function createWindows(
         clearTimeout(this.resize);
         this.destroyed = true;
         windows.delete(this);
+        if (this.first === "tourguide.html") {
+          for (const other of windows) if (other.waitingForTour) other.show();
+        }
         this.emit("closed");
       });
     }
@@ -183,10 +187,18 @@ export function createWindows(
     close() { if (!this.destroyed) this.native.requestClose(); }
     destroy() { if (!this.destroyed) this.native.close(); }
     show() {
+      // The two WebViews finish in either order. GTK can raise the home
+      // window over the welcome page when it paints second. Reveal home
+      // only after the tour closes, without relying on a window manager.
+      if (this.isPrimary() && [...windows].some(win => win.first === "tourguide.html")) {
+        this.waitingForTour = true;
+        return;
+      }
+      this.waitingForTour = false;
       if (this.focusable) this.native.show(); else this.native.showInactive();
       this.emit("show");
     }
-    hide() { this.native.hide(); }
+    hide() { this.waitingForTour = false; this.native.hide(); }
     focus() { if (this.focusable && this.isVisible()) this.native.activate(); }
     moveTop() { this.focus(); }
     flashFrame(flag: boolean) { if (flag) this.focus(); }
